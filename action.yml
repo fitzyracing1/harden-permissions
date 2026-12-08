@@ -7,15 +7,19 @@ branding:
 
 inputs:
   mode:
-    description: "check: report findings as annotations. diff: also print the proposed least-privilege fix (never writes files)."
+    description: "check: report findings as annotations. diff: also show the proposed permissions additions (and workflow-autofix's suggested patch). The action never writes files; fix is refused."
     required: false
     default: check
   path:
     description: "Repo root, a workflows directory, or a single workflow file to scan."
     required: false
     default: .github/workflows
+  checks:
+    description: "Extra checks run through workflow-autofix: comma list of pin, injection, credentials (default: all three). 'none' skips workflow-autofix and checks permissions only."
+    required: false
+    default: pin,injection,credentials
   fail-on:
-    description: "findings: fail the step when there are findings. never: report only (annotations become warnings)."
+    description: "findings: fail the step when there are findings (permissions or workflow-autofix). never: report only (annotations become warnings)."
     required: false
     default: findings
 
@@ -31,19 +35,50 @@ outputs:
   advisories:
     description: Number of advisory notes (existing broad scopes such as write-all). Advisories never fail the check.
     value: ${{ steps.harden.outputs.advisories }}
+  autofix-findings:
+    description: Number of workflow-autofix findings (pin, injection, credentials). 0 when checks is none.
+    value: ${{ steps.result.outputs.autofix-findings }}
+  total-findings:
+    description: Permissions findings plus workflow-autofix findings.
+    value: ${{ steps.result.outputs.total-findings }}
   result:
-    description: pass (no findings) or findings.
-    value: ${{ steps.harden.outputs.result }}
+    description: pass (no findings in either part) or findings.
+    value: ${{ steps.result.outputs.result }}
 
 runs:
   using: composite
   steps:
     - name: Check workflow permissions
       id: harden
+      continue-on-error: true
       shell: bash
       env:
-        HP_SPONSOR_NOTE: ${{ inputs.sponsor-note }}
         HP_MODE: ${{ inputs.mode }}
         HP_PATH: ${{ inputs.path }}
         HP_FAIL_ON: ${{ inputs.fail-on }}
       run: bash "${{ github.action_path }}/action-run.sh"
+    - name: Pinning, script injection and checkout credentials (workflow-autofix)
+      id: autofix
+      if: ${{ !cancelled() && inputs.checks != 'none' }}
+      continue-on-error: true
+      uses: fitzyracing1/workflow-autofix@v0.1.0
+      with:
+        mode: ${{ inputs.mode }}
+        path: ${{ inputs.path }}
+        checks: ${{ inputs.checks }}
+        fail-on: ${{ inputs.fail-on }}
+        sponsor-note: 'false'
+    - name: Combine results
+      id: result
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        HP_FAIL_ON: ${{ inputs.fail-on }}
+        HP_CHECKS: ${{ inputs.checks }}
+        HP_SPONSOR_NOTE: ${{ inputs.sponsor-note }}
+        HP_PERM_OUTCOME: ${{ steps.harden.outcome }}
+        HP_PERM_FINDINGS: ${{ steps.harden.outputs.findings }}
+        HP_PERM_ADVISORIES: ${{ steps.harden.outputs.advisories }}
+        HP_AUTOFIX_OUTCOME: ${{ steps.autofix.outcome }}
+        HP_AUTOFIX_FINDINGS: ${{ steps.autofix.outputs.findings }}
+      run: bash "${{ github.action_path }}/result-run.sh"

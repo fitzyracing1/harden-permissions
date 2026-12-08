@@ -9,7 +9,13 @@ mode="$(printf '%s' "${HP_MODE:-check}" | tr '[:upper:]' '[:lower:]' | tr -d '[:
 fail_on="$(printf '%s' "${HP_FAIL_ON:-findings}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 path="${HP_PATH:-.github/workflows}"
 
-case "$mode" in check|diff) ;; *) echo "::error::harden: unknown mode '$HP_MODE' (use check or diff)."; exit 2;; esac
+case "$mode" in
+  check|diff) ;;
+  fix)
+    echo "::error title=harden-permissions::mode 'fix' is not available in the GitHub Action. The action never changes your CI: use mode check or diff here, and run 'harden-permissions fix' locally to apply additions."
+    exit 2;;
+  *) echo "::error::harden-permissions: unknown mode '$HP_MODE' (use check or diff)."; exit 2;;
+esac
 case "$fail_on" in findings|never) ;; *) echo "::error::harden: unknown fail-on '$HP_FAIL_ON' (use findings or never)."; exit 2;; esac
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -93,15 +99,9 @@ PY
       echo
       echo "</details>"
     fi
-    sponsor="$(printf '%s' "${HP_SPONSOR_NOTE:-true}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-    if [ "$sponsor" != false ] && [ "$sponsor" != 0 ] && [ "$sponsor" != no ] && [ "$sponsor" != off ]; then
-      echo
-      echo "<sub>harden-permissions is maintained by @fitzyracing1. Sponsor: https://github.com/sponsors/fitzyracing1</sub>"
-    fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi
 
-if [ "$count" -gt 0 ] && [ "$fail_on" = findings ]; then
-  exit 1
-fi
+# Failing on findings is decided by the "Combine results" step in action.yml, so the
+# workflow-autofix step still runs and reports even when permissions has findings.
 exit 0

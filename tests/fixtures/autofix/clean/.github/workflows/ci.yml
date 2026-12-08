@@ -1,0 +1,14 @@
+name: CI
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          persist-credentials: false
+      - run: echo ok

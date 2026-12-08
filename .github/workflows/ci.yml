@@ -18,7 +18,7 @@ jobs:
           bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color
       - name: shellcheck
-        run: shellcheck action-run.sh
+        run: shellcheck action-run.sh result-run.sh
 
   unit:
     name: Unit tests
@@ -84,16 +84,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      # checks: none = permissions only (this repo and these fixtures use unpinned actions)
       - uses: ./
+        with:
+          checks: none
       - uses: ./
         with:
           path: tests/fixtures/permissions/nasa_ncompare/after
           mode: diff
+          checks: none
       - id: warn
         uses: ./
         with:
           path: tests/fixtures/permissions/nasa_meza/before
           fail-on: never
+          checks: none
       - name: Assert fail-on never reports but passes
         env:
           FINDINGS: ${{ steps.warn.outputs.findings }}
@@ -102,6 +107,80 @@ jobs:
           echo "findings=$FINDINGS result=$RESULT"
           test "$RESULT" = findings
           test "$FINDINGS" -ge 1
+
+  action-autofix:
+    name: Action with workflow-autofix checks (checks input)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: "checks: none skips workflow-autofix (clean permissions, unpinned actions)"
+        id: none
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+          checks: none
+      - name: "Assert checks: none passed and ran no workflow-autofix check"
+        env:
+          OUTCOME: ${{ steps.none.outcome }}
+          AUTOFIX: ${{ steps.none.outputs.autofix-findings }}
+          RESULT: ${{ steps.none.outputs.result }}
+        run: |
+          echo "outcome=$OUTCOME autofix=$AUTOFIX result=$RESULT"
+          test "$OUTCOME" = success
+          test "$AUTOFIX" = 0
+          test "$RESULT" = pass
+
+      - name: Default checks run workflow-autofix and find the unpinned actions
+        id: unpinned
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+      - name: Assert the inner check failed the overall result
+        env:
+          OUTCOME: ${{ steps.unpinned.outcome }}
+          PERM: ${{ steps.unpinned.outputs.findings }}
+          AUTOFIX: ${{ steps.unpinned.outputs.autofix-findings }}
+          RESULT: ${{ steps.unpinned.outputs.result }}
+        run: |
+          echo "outcome=$OUTCOME permissions=$PERM autofix=$AUTOFIX result=$RESULT"
+          test "$OUTCOME" = failure
+          test "$PERM" = 0
+          test "$AUTOFIX" -ge 1
+          test "$RESULT" = findings
+
+      - name: fail-on never reports the inner findings but passes
+        id: never
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+          fail-on: never
+          mode: diff
+      - name: Assert fail-on never
+        env:
+          AUTOFIX: ${{ steps.never.outputs.autofix-findings }}
+          RESULT: ${{ steps.never.outputs.result }}
+        run: |
+          echo "autofix=$AUTOFIX result=$RESULT"
+          test "$AUTOFIX" -ge 1
+          test "$RESULT" = findings
+
+      - name: Fully clean fixture passes with all checks
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/clean
+
+      - name: The action never changes files
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+      - name: One sponsor line per run
+        run: |
+          n=$(grep -c "Sponsor: https://github.com/sponsors/fitzyracing1" "$GITHUB_STEP_SUMMARY" || true)
+          echo "sponsor lines=$n"
+          # 4 action runs above: none, unpinned, never, clean
+          test "$n" = 4
+          ! grep -q "workflow-autofix is maintained" "$GITHUB_STEP_SUMMARY"
 
   pre-commit:
     name: pre-commit try-repo

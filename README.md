@@ -38,6 +38,7 @@ Show the proposed fix as a diff (nothing is written), or only report without fai
 |---|---|---|
 | `mode` | `check` | `check` reports findings as annotations. `diff` also prints the proposed additions. The action never writes files. |
 | `path` | `.github/workflows` | Repo root, a workflows directory, or one workflow file |
+| `checks` | `pin,injection,credentials` | Extra checks run through [workflow-autofix](https://github.com/fitzyracing1/workflow-autofix): any comma list of `pin`, `injection`, `credentials`. `none` checks permissions only. |
 | `fail-on` | `findings` | `findings` fails the step when there are findings (advisories never fail it). `never` only reports (annotations become warnings). |
 | `sponsor-note` | `true` | Adds one quiet sponsor line at the end of the job summary. It never appears in annotations or CLI output and never affects the result. |
 
@@ -45,7 +46,9 @@ Show the proposed fix as a diff (nothing is written), or only report without fai
 |---|---|
 | `findings` | Number of findings (missing top-level `permissions:`) |
 | `advisories` | Number of advisory notes (existing broad scopes). They never fail the step. |
-| `result` | `pass` or `findings` |
+| `autofix-findings` | Number of workflow-autofix findings (0 when `checks: none`) |
+| `total-findings` | `findings` + `autofix-findings` |
+| `result` | `pass` or `findings` (either part) |
 
 ### 2. pre-commit
 
@@ -107,6 +110,18 @@ Advisories (reported, never fail the check unless `--strict`, never rewritten by
   - `github/codeql-action/analyze` → `security-events: write`
 - **Skips the file and says so** ("needs manual review, not changed") when a top-level `contents: read` could narrow a job it can't analyse: a job without its own block that calls a remote reusable workflow (or a local one that declares/needs writes), or that uses `GITHUB_TOKEN` / `gh` in a way it can't classify. It prefers skipping to guessing.
 - Edits are text-based, so comments and formatting are kept. Running it twice changes nothing the second time.
+
+## Also checks pinning, script injection and checkout credentials via workflow-autofix
+
+The GitHub Action runs [workflow-autofix](https://github.com/fitzyracing1/workflow-autofix) after the permissions check, as one dependency, so one `uses:` reports all four things:
+
+- **pin**: actions pinned to a mutable tag or branch (`uses: owner/repo@v4`)
+- **injection**: untrusted `${{ github.event.* }}` / `github.head_ref` values inside `run:`
+- **credentials**: `actions/checkout` without `persist-credentials: false`
+
+Pick checks with the `checks` input, e.g. `checks: pin`, or `checks: none` for permissions only. `mode`, `path` and `fail-on` are passed through. The step fails if either part finds issues (unless `fail-on: never`). Like workflow-autofix, the action only reports and shows suggested patches in `diff` mode; it never changes your files or CI. Only one sponsor line is printed (the workflow-autofix one is turned off).
+
+The CLI and pre-commit hooks in this repo stay permissions-only. For the pin, injection and credentials checks from the command line or pre-commit, use workflow-autofix's CLI and hooks.
 
 ## Fixtures and the meza difference
 
