@@ -1,0 +1,209 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: actionlint + shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+      - name: shellcheck
+        run: shellcheck action-run.sh result-run.sh
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  package:
+    name: Console script (pip install from source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install this repo into an isolated venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet .
+      - name: check exits 1 on a "before" fixture
+        run: |
+          if .venv/bin/harden-permissions check tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before; then
+            echo "::error::expected findings"; exit 1
+          fi
+      - name: check exits 0 on the "after" fixtures and this repo
+        run: |
+          for d in tests/fixtures/permissions/*/after; do
+            # synthetic/after holds files deliberately left for manual review (still `missing`)
+            [ "$(basename "$(dirname "$d")")" = synthetic ] && continue
+            .venv/bin/harden-permissions check "$d"
+          done
+          .venv/bin/harden-permissions check .
+      - name: fix is additive only on real-world regression fixtures
+        run: |
+          rm -rf /tmp/reg && cp -r tests/fixtures/regression /tmp/reg
+          git -C /tmp/reg init -q && git -C /tmp/reg add -A
+          git -C /tmp/reg -c user.name=ci -c user.email=ci@example.com commit -q -m base
+          for d in /tmp/reg/*/; do .venv/bin/harden-permissions fix "$d"; done
+          if git -C /tmp/reg diff -U0 | grep -E '^-[^-]' | grep -vE '^-\s*$'; then
+            echo "::error::fix removed lines from a workflow"; exit 1
+          fi
+          git -C /tmp/reg diff --stat
+
+  action-bad:
+    name: Action on a "before" fixture (expect failure)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - id: hp
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before
+      - name: Assert it failed and counted findings
+        env:
+          OUTCOME: ${{ steps.hp.outcome }}
+          FINDINGS: ${{ steps.hp.outputs.findings }}
+        run: |
+          echo "outcome=$OUTCOME findings=$FINDINGS"
+          test "$OUTCOME" = failure
+          test "$FINDINGS" -ge 1
+
+  action-good:
+    name: Action on "after" fixtures and this repo (expect pass)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # checks: none = permissions only (this repo and these fixtures use unpinned actions)
+      - uses: ./
+        with:
+          checks: none
+      - uses: ./
+        with:
+          path: tests/fixtures/permissions/nasa_ncompare/after
+          mode: diff
+          checks: none
+      - id: warn
+        uses: ./
+        with:
+          path: tests/fixtures/permissions/nasa_meza/before
+          fail-on: never
+          checks: none
+      - name: Assert fail-on never reports but passes
+        env:
+          FINDINGS: ${{ steps.warn.outputs.findings }}
+          RESULT: ${{ steps.warn.outputs.result }}
+        run: |
+          echo "findings=$FINDINGS result=$RESULT"
+          test "$RESULT" = findings
+          test "$FINDINGS" -ge 1
+
+  action-autofix:
+    name: Action with workflow-autofix checks (checks input)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: "checks: none skips workflow-autofix (clean permissions, unpinned actions)"
+        id: none
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+          checks: none
+      - name: "Assert checks: none passed and ran no workflow-autofix check"
+        env:
+          OUTCOME: ${{ steps.none.outcome }}
+          AUTOFIX: ${{ steps.none.outputs.autofix-findings }}
+          RESULT: ${{ steps.none.outputs.result }}
+        run: |
+          echo "outcome=$OUTCOME autofix=$AUTOFIX result=$RESULT"
+          test "$OUTCOME" = success
+          test "$AUTOFIX" = 0
+          test "$RESULT" = pass
+
+      - name: Default checks run workflow-autofix and find the unpinned actions
+        id: unpinned
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+      - name: Assert the inner check failed the overall result
+        env:
+          OUTCOME: ${{ steps.unpinned.outcome }}
+          PERM: ${{ steps.unpinned.outputs.findings }}
+          AUTOFIX: ${{ steps.unpinned.outputs.autofix-findings }}
+          RESULT: ${{ steps.unpinned.outputs.result }}
+        run: |
+          echo "outcome=$OUTCOME permissions=$PERM autofix=$AUTOFIX result=$RESULT"
+          test "$OUTCOME" = failure
+          test "$PERM" = 0
+          test "$AUTOFIX" -ge 1
+          test "$RESULT" = findings
+
+      - name: fail-on never reports the inner findings but passes
+        id: never
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/unpinned-permissions-ok
+          fail-on: never
+          mode: diff
+      - name: Assert fail-on never
+        env:
+          AUTOFIX: ${{ steps.never.outputs.autofix-findings }}
+          RESULT: ${{ steps.never.outputs.result }}
+        run: |
+          echo "autofix=$AUTOFIX result=$RESULT"
+          test "$AUTOFIX" -ge 1
+          test "$RESULT" = findings
+
+      - name: Fully clean fixture passes with all checks
+        uses: ./
+        with:
+          path: tests/fixtures/autofix/clean
+
+      - name: The action never changes files
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+      # The job summary itself can't be read back by a later step (each step has its own
+      # summary file), so check the run logs: the outer sponsor-note is on and workflow-autofix
+      # received sponsor-note false, so only the outer sponsor line is written.
+
+  pre-commit:
+    name: pre-commit try-repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install --quiet pre-commit
+      - name: Hook fails on a repo with missing permissions
+        run: |
+          rm -rf /tmp/bad && mkdir -p /tmp/bad/.github/workflows && cd /tmp/bad && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          if pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions --all-files; then
+            echo "::error::expected the hook to fail"; exit 1
+          fi
+      - name: Hook passes on a hardened repo
+        run: |
+          rm -rf /tmp/good && mkdir -p /tmp/good/.github/workflows && cd /tmp/good && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/after/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions --all-files
+      - name: Fix hook rewrites locally and fails so the change is reviewed
+        run: |
+          rm -rf /tmp/fix && mkdir -p /tmp/fix/.github/workflows && cd /tmp/fix && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          if pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions-fix --all-files; then
+            echo "::error::expected the fix hook to report modified files"; exit 1
+          fi
+          grep -q "contents: read" .github/workflows/ci.yml

@@ -1,0 +1,17 @@
+# Hooks for https://pre-commit.com. Both use the harden-permissions console
+# script from this repo (standard library only, no dependencies).
+- id: harden-permissions
+  name: harden-permissions (check workflow permissions)
+  description: Fail if a GitHub Actions workflow has missing or overly broad permissions.
+  entry: harden-permissions check
+  language: python
+  files: ^\.github/workflows/.*\.ya?ml$
+  pass_filenames: false
+
+- id: harden-permissions-fix
+  name: harden-permissions (fix workflow permissions locally)
+  description: Rewrite workflow permissions to least privilege in your local files. Never pushes or opens PRs.
+  entry: harden-permissions fix
+  language: python
+  files: ^\.github/workflows/.*\.ya?ml$
+  pass_filenames: false
