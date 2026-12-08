@@ -178,7 +178,7 @@ jobs:
       # summary file), so check the run logs: the outer sponsor-note is on and workflow-autofix
       # received sponsor-note false, so only the outer sponsor line is written.
 
-  pre-commit:  pre-commit:
+  pre-commit:
     name: pre-commit try-repo
     runs-on: ubuntu-latest
     steps:
