@@ -26,8 +26,11 @@ inputs:
 
 outputs:
   findings:
-    description: Number of findings.
+    description: Number of findings (missing top-level permissions). Advisories are counted separately.
     value: ${{ steps.harden.outputs.findings }}
+  advisories:
+    description: Number of advisory notes (existing broad scopes such as write-all). Advisories never fail the check.
+    value: ${{ steps.harden.outputs.advisories }}
   result:
     description: pass (no findings) or findings.
     value: ${{ steps.harden.outputs.result }}

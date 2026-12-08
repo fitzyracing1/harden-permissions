@@ -27,24 +27,27 @@ python3 "$tool" check "$path" --github --json > "$tmp/findings.json" 2> "$tmp/ch
 python3 "$tool" check "$path" --github "${warn_flag[@]}" > "$tmp/check.txt" 2>&1 || true
 grep -v '^\[' "$tmp/check.txt" || true
 
-count="$(python3 - "$tmp/findings.json" <<'PY'
+read -r count advisories < <(python3 - "$tmp/findings.json" <<'PY'
 import json, sys
 try:
-    print(len(json.load(open(sys.argv[1]))))
+    data = json.load(open(sys.argv[1]))
 except Exception:
-    print(0)
+    data = []
+adv = sum(1 for f in data if f.get("severity") == "advisory")
+print(len(data) - adv, adv)
 PY
-)"
+)
 
 diff_text=""
 if [ "$mode" = diff ]; then
-  python3 "$tool" diff "$path" > "$tmp/fix.diff" 2>/dev/null || true
+  python3 "$tool" diff "$path" > "$tmp/fix.diff" 2> "$tmp/fix.notes" || true
   diff_text="$(cat "$tmp/fix.diff")"
   if [ -n "$diff_text" ]; then
-    echo "::group::Proposed least-privilege fix (not written)"
+    echo "::group::Proposed additions (not written; nothing is ever removed)"
     printf '%s\n' "$diff_text"
     echo "::endgroup::"
   fi
+  grep '^harden-permissions: skipped' "$tmp/fix.notes" || true
 fi
 
 result=pass
@@ -53,6 +56,7 @@ result=pass
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
     echo "findings=$count"
+    echo "advisories=$advisories"
     echo "result=$result"
   } >> "$GITHUB_OUTPUT"
 fi
@@ -63,21 +67,21 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo
     echo "Scanned: \`$path\`"
     echo
-    if [ "$count" -eq 0 ]; then
+    if [ "$count" -eq 0 ] && [ "$advisories" -eq 0 ]; then
       echo "✅ No missing or overly broad \`permissions:\` found."
     else
-      echo "Found **$count** finding(s)."
+      echo "Found **$count** finding(s) and **$advisories** advisory note(s)."
       echo
-      echo "| File | Line | Job | Code | Detail |"
-      echo "|---|---|---|---|---|"
+      echo "| Severity | File | Line | Job | Code | Detail |"
+      echo "|---|---|---|---|---|---|"
       python3 - "$tmp/findings.json" <<'PY'
 import json, sys
 for f in json.load(open(sys.argv[1])):
     msg = f["message"].replace("|", "\\|")
-    print(f"| {f['file']} | {f['line']} | {f.get('job') or ''} | `{f['code']}` | {msg} |")
+    print(f"| {f.get('severity', 'finding')} | {f['file']} | {f['line']} | {f.get('job') or ''} | `{f['code']}` | {msg} |")
 PY
       echo
-      echo "Review the proposed fix locally: \`harden-permissions diff\` (writes nothing) or \`harden-permissions fix\` (edits local files only)."
+      echo "Advisories never fail the check. Review proposed additions locally: \`harden-permissions diff\` (writes nothing; it only adds, never removes) or \`harden-permissions fix\` (edits local files only)."
     fi
     if [ "$mode" = diff ] && [ -n "$diff_text" ]; then
       echo
