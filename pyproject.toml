@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harden-permissions"
+version = "0.1.0"
+description = "Find and fix missing or overly broad permissions: in GitHub Actions workflows. Standard library only."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Joshua Almeida" }]
+requires-python = ">=3.8"
+dependencies = []
+keywords = ["github-actions", "permissions", "least-privilege", "security", "ci"]
+
+[project.urls]
+Homepage = "https://github.com/fitzyracing1/harden-permissions"
+Sponsor = "https://github.com/sponsors/fitzyracing1"
+
+[project.scripts]
+harden-permissions = "harden_permissions:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

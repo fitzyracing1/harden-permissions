@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: actionlint + shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+      - name: shellcheck
+        run: shellcheck action-run.sh
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  package:
+    name: Console script (pip install from source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install this repo into an isolated venv
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet .
+      - name: check exits 1 on a "before" fixture
+        run: |
+          if .venv/bin/harden-permissions check tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before; then
+            echo "::error::expected findings"; exit 1
+          fi
+      - name: check exits 0 on the "after" fixtures and this repo
+        run: |
+          for d in tests/fixtures/permissions/*/after; do .venv/bin/harden-permissions check "$d"; done
+          .venv/bin/harden-permissions check .
+
+  action-bad:
+    name: Action on a "before" fixture (expect failure)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - id: hp
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before
+      - name: Assert it failed and counted findings
+        env:
+          OUTCOME: ${{ steps.hp.outcome }}
+          FINDINGS: ${{ steps.hp.outputs.findings }}
+        run: |
+          echo "outcome=$OUTCOME findings=$FINDINGS"
+          test "$OUTCOME" = failure
+          test "$FINDINGS" -ge 1
+
+  action-good:
+    name: Action on "after" fixtures and this repo (expect pass)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./
+      - uses: ./
+        with:
+          path: tests/fixtures/permissions/nasa_ncompare/after
+          mode: diff
+      - id: warn
+        uses: ./
+        with:
+          path: tests/fixtures/permissions/nasa_meza/before
+          fail-on: never
+      - name: Assert fail-on never reports but passes
+        env:
+          FINDINGS: ${{ steps.warn.outputs.findings }}
+          RESULT: ${{ steps.warn.outputs.result }}
+        run: |
+          echo "findings=$FINDINGS result=$RESULT"
+          test "$RESULT" = findings
+          test "$FINDINGS" -ge 1
+
+  pre-commit:
+    name: pre-commit try-repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install --quiet pre-commit
+      - name: Hook fails on a repo with missing permissions
+        run: |
+          rm -rf /tmp/bad && mkdir -p /tmp/bad/.github/workflows && cd /tmp/bad && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          if pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions --all-files; then
+            echo "::error::expected the hook to fail"; exit 1
+          fi
+      - name: Hook passes on a hardened repo
+        run: |
+          rm -rf /tmp/good && mkdir -p /tmp/good/.github/workflows && cd /tmp/good && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/after/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions --all-files
+      - name: Fix hook rewrites locally and fails so the change is reviewed
+        run: |
+          rm -rf /tmp/fix && mkdir -p /tmp/fix/.github/workflows && cd /tmp/fix && git init -q
+          cp "$GITHUB_WORKSPACE/tests/fixtures/permissions/paypal_Payouts-PHP-SDK_28/before/.github/workflows/ci.yml" .github/workflows/
+          git add -A
+          if pre-commit try-repo "$GITHUB_WORKSPACE" harden-permissions-fix --all-files; then
+            echo "::error::expected the fix hook to report modified files"; exit 1
+          fi
+          grep -q "contents: read" .github/workflows/ci.yml
